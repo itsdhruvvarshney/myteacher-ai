@@ -1,0 +1,40 @@
+name: Platform foundation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Check frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run lint
+          npm test
+          npm run build
+      - name: Start isolated development stack
+        run: |
+          python3 infrastructure/dev_env.py
+          docker compose config -q
+          docker compose up --build -d --wait
+      - name: Verify schema and backend
+        run: |
+          docker compose exec -T api ruff check --no-cache .
+          docker compose run --rm --no-deps migrate alembic current
+          docker compose run --rm --no-deps migrate alembic check
+          docker compose run --rm --no-deps migrate python -m pytest -q
+          curl -fsS http://localhost:5173/src/main.tsx > /dev/null
+      - name: Exercise registration, accessibility and session lifecycle
+        working-directory: frontend
+        run: npm run e2e
+      - if: always()
+        run: docker compose down
