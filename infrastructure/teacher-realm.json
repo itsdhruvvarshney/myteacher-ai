@@ -1,0 +1,18 @@
+{
+  "realm": "teacher",
+  "enabled": true,
+  "displayName": "MyTeacher AI",
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(12) and hashAlgorithm(argon2)",
+  "clients": [{
+    "clientId": "teacher-web",
+    "enabled": true,
+    "publicClient": true,
+    "standardFlowEnabled": true,
+    "directAccessGrantsEnabled": false,
+    "redirectUris": ["${TEACHER_CALLBACK}"],
+    "attributes": {"pkce.code.challenge.method": "S256"}
+  }]
+}

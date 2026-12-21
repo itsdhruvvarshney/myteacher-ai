@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 440">
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 32V0H32" fill="none" stroke="#c3bdf6"/></pattern>
+<linearGradient id="paper"><stop stop-color="white"/><stop offset="1" stop-color="#dedafc"/></linearGradient>
+</defs>
+<path fill="url(#grid)" d="M0 0h420v440H0z"/>
+<circle cx="208" cy="215" r="145" fill="#bab5f7"/>
+<circle cx="261" cy="161" r="69" fill="#ffbd70"/>
+<g stroke="#30287e" stroke-width="4" stroke-linejoin="round" transform="rotate(-8 210 245)">
+<path fill="#5147c9" d="M60 178l148 38 151-38v143l-151 36-148-36z"/>
+<path fill="url(#paper)" d="M73 168q76-3 136 43 59-46 135-43v139q-65-3-135 39-70-42-136-39z"/>
+<path fill="white" d="M88 148q75 10 121 63 49-53 121-63v142q-70 6-121 56-52-50-121-56z"/>
+<path d="M209 211v135" fill="none"/>
+<path d="M111 193q40 10 75 42m-75-15q40 10 75 42m-75-15q29 7 49 22m72-34q34-32 75-42m-75 69q34-32 75-42m-75 69q20-18 42-27" fill="none" stroke="#b9b4ec" stroke-linecap="round"/>
+<path fill="#f68d64" d="M278 170l23-12v87l-12-6-11 18z"/>
+</g>
+<path fill="#483dbb" d="M152 57q2 45 43 46-41 3-43 46-4-43-45-46 41-2 45-46M347 82q1 24 24 26-23 2-24 26-2-24-25-26 23-2 25-26"/>
+<path fill="#f4844f" d="M65 110q2 19 20 20-18 1-20 20-2-19-20-20 18-1 20-20"/>
+</svg>

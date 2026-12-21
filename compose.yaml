@@ -1,0 +1,92 @@
+x-backend: &backend
+  build: ./backend
+  environment: &settings
+    FRONTEND_ORIGIN: http://localhost:${WEB_PORT:-5173}
+    APP_SECRET: ${APP_SECRET:?configure .env}
+    SECURE_COOKIES: "false"
+    OIDC_ISSUER: http://localhost:${IDP_PORT:-8080}/realms/teacher
+    OIDC_CLIENT_ID: teacher-web
+    OIDC_AUTHORIZATION_ENDPOINT: http://localhost:${IDP_PORT:-8080}/realms/teacher/protocol/openid-connect/auth
+    OIDC_TOKEN_ENDPOINT: http://identity:8080/realms/teacher/protocol/openid-connect/token
+    OIDC_JWKS_URI: http://identity:8080/realms/teacher/protocol/openid-connect/certs
+    OIDC_REDIRECT_URI: http://localhost:${API_PORT:-8000}/api/v1/auth/callback
+services:
+  db:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "log_min_error_statement=PANIC", "-c", "log_error_verbosity=terse"]
+    environment:
+      POSTGRES_USER: teacher
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?configure .env}
+    volumes: [data:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:${DB_PORT:-55432}:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "teacher"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  identity:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: start-dev --import-realm --hostname=http://localhost:${IDP_PORT:-8080} --health-enabled=true --log-level=INFO,org.keycloak.events:ERROR
+    environment:
+      TEACHER_CALLBACK: http://localhost:${API_PORT:-8000}/api/v1/auth/callback
+    ports: ["127.0.0.1:${IDP_PORT:-8080}:8080"]
+    volumes:
+      - accounts:/opt/keycloak/data
+      - ./infrastructure/teacher-realm.json:/opt/keycloak/data/import/teacher-realm.json:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 4s
+      retries: 40
+  migrate:
+    <<: *backend
+    environment:
+      <<: *settings
+      DATABASE_URL: postgresql+psycopg://teacher:${POSTGRES_PASSWORD:?configure .env}@db/teacher
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?run python infrastructure/dev_env.py}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?run python infrastructure/dev_env.py}
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.dev_roles"]
+    depends_on:
+      db: {condition: service_healthy}
+  api:
+    <<: *backend
+    environment:
+      <<: *settings
+      DATABASE_URL: postgresql+psycopg://teacher_api:${API_DB_PASSWORD}@db/teacher
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      identity: {condition: service_healthy}
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
+  worker:
+    <<: *backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://teacher_worker:${WORKER_DB_PASSWORD}@db/teacher
+    command: python -m app.runtime.worker
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys;sys.exit(time.time()-os.stat('/tmp/teacher-worker-ready').st_mtime>30)"]
+      interval: 10s
+      timeout: 5s
+      retries: 4
+  web:
+    build: ./frontend
+    environment:
+      VITE_API_URL: http://localhost:${API_PORT:-8000}/api/v1
+    ports: ["127.0.0.1:${WEB_PORT:-5173}:5173"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>process.exit(+!r.ok))"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+volumes:
+  data:
+  accounts:
