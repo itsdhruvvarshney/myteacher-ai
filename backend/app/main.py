@@ -17,6 +17,7 @@ from app.db import database
 from app.errors import Problem, problem_response
 from app.identity.oidc import OidcProvider
 from app.identity.routes import router
+from app.materials.routes import router as materials
 
 log = logging.getLogger("uvicorn.error")
 
@@ -37,6 +38,7 @@ def create_app(config: Settings | None = None):
     app.state.sessions = sessions
     app.state.oidc = OidcProvider(settings)
     app.include_router(router)
+    app.include_router(materials)
     app.add_exception_handler(Problem, problem_response)
     attempts = defaultdict(deque)
 
@@ -103,7 +105,7 @@ def create_app(config: Settings | None = None):
         CORSMiddleware,
         allow_origins=[settings.frontend_origin],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH"],
+        allow_methods=["GET", "POST", "PATCH","DELETE"],
         allow_headers=["Content-Type", "If-Match", "Idempotency-Key", "X-CSRF-Token"],
         expose_headers=["ETag", "X-Request-ID"],
     )
@@ -115,7 +117,7 @@ def create_app(config: Settings | None = None):
     @app.get("/ready")
     def ready():
         with engine.connect() as conn:
-            if conn.scalar(text("SELECT version_num FROM alembic_version")) != "0002_owner":
+            if conn.scalar(text("SELECT version_num FROM alembic_version")) != "0006_fence_order":
                 raise Problem(503, "schema_unavailable", "Database migration required.")
             conn.execute(text("SELECT 1 FROM identity.sessions, identity.preferences LIMIT 0"))
         return {"status": "ready"}

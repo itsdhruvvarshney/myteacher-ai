@@ -1,4 +1,5 @@
-const root = import.meta.env.VITE_API_URL || "http://localhost:8000/api/v1";
+export const root =
+  import.meta.env.VITE_API_URL || "http://localhost:8000/api/v1";
 export type Session = {
   learner_id: string;
   csrf_token: string;
@@ -27,7 +28,7 @@ export class ApiError extends Error {
     super(message);
   }
 }
-async function request<T>(path: string, init?: RequestInit) {
+export async function request<T>(path: string, init?: RequestInit) {
   const r = await fetch(root + path, {
     credentials: "include",
     cache: "no-store",

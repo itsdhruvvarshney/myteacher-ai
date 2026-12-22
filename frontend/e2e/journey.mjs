@@ -2,6 +2,7 @@ import { chromium, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 
 const base = "http://localhost:" + (process.env.WEB_PORT || "5173");
 const issuer = "http://localhost:" + (process.env.IDP_PORT || "8080");
@@ -83,6 +84,167 @@ try {
   await expect(page.getByText("Physics", { exact: true })).toBeVisible();
   await expect(page.getByText("hinglish", { exact: true })).toBeVisible();
   await check("dashboard");
+  stage = "library";
+  const fixtures = JSON.parse(
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "migrate",
+        "python",
+        "tests/samples.py",
+      ],
+      { cwd: new URL("../../", import.meta.url), encoding: "utf8" },
+    ),
+  );
+  await page.getByRole("link", { name: /My Learning Library/ }).click();
+  await expect(page.getByText(/library is empty/)).toBeVisible();
+  await check("library");
+  for (const ext of ["pdf", "pptx", "ppt"]) {
+    stage = "upload " + ext;
+    const name = "Sample." + ext;
+    const mimeType =
+      ext === "pdf"
+        ? "application/pdf"
+        : ext === "ppt"
+          ? "application/vnd.ms-powerpoint"
+          : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    await page.locator("input[type=file]").setInputFiles({
+      name,
+      mimeType,
+      buffer: Buffer.from(fixtures[ext], "base64"),
+    });
+    await page.getByRole("checkbox", { name: /permission/ }).check();
+    await role("button", "Upload document").click();
+    await expect(role("heading", name)).toBeVisible({ timeout: 30000 });
+    await expect(
+      page.getByText("Text extracted · Review visuals", {
+        exact: true,
+      }),
+    ).toBeVisible({
+      timeout: 90000,
+    });
+    const verifyImage = async (position) => {
+      const label = (ext === "pdf" ? "Page " : "Slide ") + position;
+      const image = page.getByRole("img", {
+        name: new RegExp("^" + label + " from"),
+      });
+      await expect(image).toBeVisible({ timeout: 20000 });
+      const [ratio, r, g, b] = await image.evaluate((img, format) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 100;
+        canvas.height = 100;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, 100, 100);
+        return [
+          img.naturalWidth / img.naturalHeight,
+          ...ctx.getImageData(format === "pdf" ? 80 : 85, 42, 1, 1).data,
+        ];
+      }, ext);
+      assert(Math.abs(ratio - (ext === "pdf" ? 5 / 6 : 4 / 3)) < 0.005);
+      assert(
+        position === 1 ? r > 190 && b < 60 : b > 190 && r < 60,
+        "Source color mismatch: " + [r, g, b],
+      );
+    };
+    await verifyImage(1);
+    await page.locator(".study summary").first().click();
+    await expect(role("heading", "Source evidence")).toBeVisible();
+    await check(ext + " topic");
+    await page.locator(".study summary").first().click();
+    await role("button", "Zoom in").click();
+    await expect(page.getByText("125%")).toBeVisible();
+    await role("button", "Zoom out").click();
+    await expect(page.getByText("100%", { exact: true })).toBeVisible();
+    await role("button", "Zoom in").click();
+    await role("button", "Fit to width").click();
+    await expect(page.getByText("100%", { exact: true })).toBeVisible();
+    await role("button", "Next").click();
+    await verifyImage(2);
+    const sample = ext === "pdf" ? "Physics example 2" : "Plant example 2";
+    await expect(page.getByText(sample, { exact: true })).toBeVisible();
+    await expect(page.locator(".paper caption")).toHaveText(
+      (ext === "pdf" ? "Page" : "Slide") + " 2 · Table 1",
+    );
+    if (ext === "pdf")
+      await expect(page.getByText("Velocity", { exact: true })).toBeVisible();
+    if (ext === "pptx")
+      await expect(
+        page.getByText("Source image filename · image.png"),
+      ).toBeVisible();
+    await check(ext + " preview");
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await check(ext + " desktop preview");
+    if (process.env.VIEWER_EVIDENCE) {
+      await page
+        .locator(".spread")
+        .screenshot({ path: process.env.VIEWER_EVIDENCE + "/" + ext + ".png" });
+    }
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.reload();
+    await expect(role("button", "Next")).toBeVisible();
+    await verifyImage(1);
+    await page
+      .locator('nav[aria-label="Source navigation"] select')
+      .selectOption("2");
+    await verifyImage(2);
+    await expect(page.getByText(sample, { exact: true })).toBeVisible();
+    await role("button", "Previous").click();
+    await verifyImage(1);
+    await page.getByText("Manage document").click();
+    await page.getByLabel("Display name").fill("Renamed." + ext);
+    await role("button", "Rename").click();
+    await expect(role("heading", "Renamed." + ext)).toBeVisible();
+    await role("button", "Delete document").click();
+    await expect(
+      page.getByRole("radio", { name: /Delete all related history/ }),
+    ).toBeChecked();
+    if (ext === "ppt") {
+      await check("Deletion choices");
+      await page.keyboard.press("Escape");
+      await expect(role("button", "Delete document")).toBeFocused();
+      await role("button", "Delete document").click();
+      await page.getByRole("radio", { name: /Keep only/ }).check();
+    }
+    await role("button", "Confirm deletion").click();
+    await expect(page.getByText(/library is empty/)).toBeVisible();
+    console.log(
+      "PASS",
+      ext,
+      "upload, asynchronous preview, navigation, refresh and deletion",
+    );
+  }
+  stage = "text revision";
+  await page.locator("input[type=file]").setInputFiles({
+    name: "Motion.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("# Motion\n\nSpeed is distance per unit time."),
+  });
+  await page.getByRole("checkbox", { name: /permission/ }).check();
+  await role("button", "Upload document").click();
+  await page.locator(".study summary").first().click();
+  await expect(page.getByText("Define Speed in your own words.")).toBeVisible();
+  await role("button", "Go to paragraph 2 · Block 1").click();
+  await expect(page.locator(".paper")).toContainText("Speed is distance");
+  await check("TXT source");
+  await page.getByText("Manage document").click();
+  stage = "Recompile TXT";
+  await role("button", "Recompile as a new revision").click();
+  await expect(page.locator(".study summary").first()).toContainText(
+    "Revision 2",
+    { timeout: 90000 },
+  );
+  stage = "Delete recompiled TXT";
+  if (!(await role("button", "Delete document").isVisible()))
+    await page.getByText("Manage document").click();
+  await role("button", "Delete document").click();
+  await role("button", "Confirm deletion").click();
+  await expect(page.getByText(/library is empty/)).toBeVisible();
+  await page.getByRole("link", { name: /Dashboard/ }).click();
   await page.setViewportSize({ width: 1280, height: 850 });
   await role("link", "Edit profile").click();
   await expect(page.getByLabel("Reduce motion")).toBeChecked();
@@ -102,6 +264,8 @@ try {
   ).toBeVisible();
   await second.close();
   assert.equal((await context.request.get(api + "/session")).status(), 401);
+  await page.goto(base + "/library");
+  await expect(role("heading", "Welcome back")).toBeVisible();
   await page.goto(base + "/dashboard");
   await expect(role("heading", "Welcome back")).toBeVisible();
   stage = "returning sign-in";
@@ -124,7 +288,12 @@ try {
     "PASS registration, OIDC, profile, preferences, refresh, logout, protected route and sign-in",
   );
 } catch (error) {
-  console.error("Failed stage", stage, error.name);
+  console.error(
+    "Failed stage",
+    stage,
+    error.name,
+    error.stack?.match(/journey.mjs:\d+:\d+/)?.[0],
+  );
   const page = browser.contexts()[0]?.pages()[0];
   if (page)
     console.error(

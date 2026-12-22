@@ -33,6 +33,20 @@ def provision():
 
 
 def grant_access(conn):
+    conn.exec_driver_sql("GRANT USAGE ON SCHEMA doc TO teacher_api, teacher_worker")
+    conn.exec_driver_sql("REVOKE INSERT, UPDATE ON doc.materials FROM teacher_worker")
+    conn.exec_driver_sql("REVOKE SELECT, DELETE ON doc.pages FROM teacher_worker")
+    conn.exec_driver_sql("GRANT SELECT, INSERT, UPDATE ON doc.materials TO teacher_api")
+    conn.exec_driver_sql(
+        "GRANT SELECT, UPDATE (status, failure, purged_at, extraction_revision_id, page_count, details) ON doc.materials TO teacher_worker"
+    )
+    conn.exec_driver_sql("GRANT SELECT, DELETE ON doc.pages, doc.topics TO teacher_api")
+    conn.exec_driver_sql("GRANT INSERT ON doc.pages, doc.topics TO teacher_worker")
+    conn.exec_driver_sql(
+        "GRANT SELECT, DELETE, UPDATE(material_id,source_revision_id) ON doc.outcomes TO teacher_api"
+    )
+    conn.exec_driver_sql("GRANT INSERT ON runtime.jobs TO teacher_api")
+    conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION doc.allowed(uuid) TO teacher_worker")
     # Explicit allowlist so future module tables remain private by default.
     conn.exec_driver_sql("GRANT USAGE ON SCHEMA identity, runtime TO teacher_api, teacher_worker")
     conn.exec_driver_sql("GRANT SELECT ON public.alembic_version TO teacher_api, teacher_worker")

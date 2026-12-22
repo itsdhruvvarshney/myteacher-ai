@@ -1,4 +1,4 @@
-"""Short, transactional maintenance jobs. No external effects inside a lease."""
+"""Durable maintenance and compiler claims with fenced result publication."""
 
 import logging
 import signal
@@ -15,6 +15,7 @@ from app.config import WorkerSettings
 from app.db import database
 from app.identity.models import LoginTransaction
 from app.identity.service import db_now
+from app.materials import pipeline
 from app.runtime.models import Claim, Job, JobEvent, Operation
 
 SYSTEM = UUID("f9e53463-0203-4015-9f66-73bddd9f1584")
@@ -54,6 +55,9 @@ def schedule(db):
 def event(db, job, claim, reason, now):
     db.add(
         JobEvent(
+            scope_kind=job.scope_kind,
+            scope_learner_id=job.scope_learner_id,
+            policy_revision="compiler-v1" if job.scope_kind == "learner" else "module-a-maintenance-v1",
             job_id=job.id,
             claim_id=claim.id,
             event_key=f"{claim.generation}:{reason}",
@@ -71,9 +75,18 @@ def acquire(db, config, worker):
     job = db.scalar(
         select(Job)
         .where(
-            Job.queue_class == "maintenance",
-            Job.stage_kind == STAGE,
-            Job.intended_revision == "1",
+            or_(
+                and_(Job.queue_class == "maintenance", Job.stage_kind == STAGE, Job.scope_kind == "system"),
+                and_(
+                    Job.queue_class == "materials",
+                    Job.stage_kind.in_(["compile", "purge"]),
+                    Job.scope_kind == "learner",
+                ),
+            ),
+            or_(
+                Job.intended_revision == "1",
+                and_(Job.queue_class == "materials", Job.intended_revision.in_(["2", "3", "4"])),
+            ),
             or_(
                 and_(Job.state.in_(["queued", "retry_waiting"]), Job.due_at <= now),
                 and_(Job.state == "leased", Job.id.in_(expired)),
@@ -86,7 +99,11 @@ def acquire(db, config, worker):
     if not job:
         return
     operation = db.get(Operation, job.operation_id, with_for_update=True)
-    if operation.scope_kind != "system" or operation.state not in ("accepted", "processing"):
+    if (
+        operation.scope_kind != job.scope_kind
+        or operation.scope_learner_id != job.scope_learner_id
+        or operation.state not in ("accepted", "processing")
+    ):
         job.state = "cancelled"
         return
     if job.state == "leased":
@@ -99,11 +116,18 @@ def acquire(db, config, worker):
         event(db, job, old, "lease_expired", now)
         db.flush()
         if job.state == "needs_attention":
+            if job.scope_kind == "learner":
+                pipeline.exhausted(db, job)
             return
+    if job.scope_kind == "learner" and not pipeline.start(db, job):
+        operation.state = job.state = "revoked"
+        return
     job.current_generation += 1
     job.state = "leased"
     operation.state = "processing"
     claim = Claim(
+        scope_kind=job.scope_kind,
+        scope_learner_id=job.scope_learner_id,
         id=uuid4(),
         job_id=job.id,
         generation=job.current_generation,
@@ -137,7 +161,7 @@ class LeaseLost(Exception):
     pass
 
 
-def execute(db, config, ticket):
+def checked(db, ticket):
     job_id, claim_id, worker = ticket
     job = db.get(Job, job_id, with_for_update=True)
     claim = db.get(Claim, claim_id)
@@ -150,29 +174,62 @@ def execute(db, config, ticket):
         or claim.released_at
         or claim.expires_at <= db_now(db)
         or operation.state != "processing"
-        or operation.scope_kind != "system"
-        or job.stage_kind != STAGE
+        or operation.scope_kind != job.scope_kind
+        or operation.scope_learner_id != job.scope_learner_id
     ):
         raise LeaseLost()
+    return job, claim, operation
+
+
+def execute(db, config, ticket, result=None):
+    job, claim, operation = checked(db, ticket)
     try:
         with db.begin_nested():
-            expire_login(db, db_now(db))
-    except Exception:
-        reason = "maintenance_error"
+            if job.stage_kind == STAGE and job.scope_kind == "system":
+                expire_login(db, db_now(db))
+                state = "succeeded"
+            else:
+                state = pipeline.publish(db, job, result)
+    except Exception as exc:
+        logging.warning(
+            '{"event":"job_attempt_failed","stage":"%s","generation":%d,"error":"%s"}',
+            job.stage_kind,
+            claim.generation,
+            type(exc).__name__,
+        )
+        reason = "maintenance_error" if job.scope_kind == "system" else "processing_interrupted"
         if claim.generation >= config.job_max_attempts:
             job.state = operation.state = "needs_attention"
             operation.failure_code = reason
+            if job.scope_kind == "learner":
+                pipeline.exhausted(db, job)
         else:
             job.state = "retry_waiting"
             job.due_at = db_now(db) + timedelta(seconds=min(300, 2 ** min(claim.generation, 9)))
     else:
-        job.state = operation.state = "succeeded"
-        reason = "completed"
+        job.state = operation.state = state
+        reason = "completed" if state == "succeeded" else state
+        if state == "failed":
+            operation.failure_code = result["failure"]
     now = db_now(db)
     if now >= claim.expires_at:
         raise LeaseLost()
     claim.released_at = now
     event(db, job, claim, reason, now)
+
+
+def run_ticket(sessions, config, ticket):
+    with sessions.begin() as db:
+        job, _, _ = checked(db, ticket)
+        task = pipeline.prepare(db, job) if job.scope_kind == "learner" else None
+    # Never hold database locks during object I/O or parsing.
+    try:
+        result = pipeline.run(config, task) if task else None
+    except Exception as exc:
+        logging.warning('{"event":"compiler_interrupted","error":"%s"}', type(exc).__name__)
+        result = {"retry": True}
+    with sessions.begin() as db:
+        execute(db, config, ticket, result)
 
 
 def main():
@@ -190,11 +247,15 @@ def main():
                 with sessions.begin() as db:
                     ticket = acquire(db, config, worker)
                 if ticket:
-                    with sessions.begin() as db:
-                        execute(db, config, ticket)
+                    run_ticket(sessions, config, ticket)
+                pipeline.reconcile(sessions, config)
                 Path("/tmp/teacher-worker-ready").touch()
-            except (SQLAlchemyError, LeaseLost):
-                logging.warning('{"event":"maintenance_interrupted"}')
+            except (SQLAlchemyError, LeaseLost) as exc:
+                logging.warning(
+                    '{"event":"maintenance_interrupted","error":"%s","sqlstate":"%s"}',
+                    type(exc).__name__,
+                    getattr(getattr(exc, "orig", None), "sqlstate", ""),
+                )
             stopping.wait(config.job_poll_seconds)
     finally:
         engine.dispose()

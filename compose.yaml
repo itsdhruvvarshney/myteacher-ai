@@ -1,6 +1,11 @@
+x-storage: &storage
+  OBJECT_SECRET: ${OBJECT_SECRET:?run python infrastructure/dev_env.py}
+  OBJECT_ENDPOINT: http://objects:9000
+  UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-20971520}
 x-backend: &backend
   build: ./backend
   environment: &settings
+    <<: *storage
     FRONTEND_ORIGIN: http://localhost:${WEB_PORT:-5173}
     APP_SECRET: ${APP_SECRET:?configure .env}
     SECURE_COOKIES: "false"
@@ -11,6 +16,20 @@ x-backend: &backend
     OIDC_JWKS_URI: http://identity:8080/realms/teacher/protocol/openid-connect/certs
     OIDC_REDIRECT_URI: http://localhost:${API_PORT:-8000}/api/v1/auth/callback
 services:
+  object-volume:
+    image: python:3.12-slim
+    command: ["python", "-c", "import os; os.chown('/data',65532,65532)"]
+    volumes: [objects:/data]
+  objects:
+    image: cgr.dev/chainguard/minio@sha256:32c504bea4574d8f29d719b37bc0dad920ecf3e22b81dc5cea0bb105af2ce10f
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: teacher-storage
+      MINIO_ROOT_PASSWORD: ${OBJECT_SECRET}
+      MINIO_BROWSER: "off"
+    volumes: [objects:/data]
+    depends_on:
+      object-volume: {condition: service_completed_successfully}
   db:
     image: postgres:16-alpine
     command: ["postgres", "-c", "log_min_error_statement=PANIC", "-c", "log_error_verbosity=terse"]
@@ -45,11 +64,13 @@ services:
       DATABASE_URL: postgresql+psycopg://teacher:${POSTGRES_PASSWORD:?configure .env}@db/teacher
       API_DB_PASSWORD: ${API_DB_PASSWORD:?run python infrastructure/dev_env.py}
       WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?run python infrastructure/dev_env.py}
-    command: ["sh", "-ec", "alembic upgrade head && python -m app.dev_roles"]
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.dev_roles && python -m app.materials.storage"]
     depends_on:
+      objects: {condition: service_started}
       db: {condition: service_healthy}
   api:
     <<: *backend
+    build: {context: ./backend, target: api}
     environment:
       <<: *settings
       DATABASE_URL: postgresql+psycopg://teacher_api:${API_DB_PASSWORD}@db/teacher
@@ -65,13 +86,23 @@ services:
   worker:
     <<: *backend
     environment:
+      <<: *storage
+      JOB_LEASE_SECONDS: "150"
       DATABASE_URL: postgresql+psycopg://teacher_worker:${WORKER_DB_PASSWORD}@db/teacher
     command: python -m app.runtime.worker
     depends_on:
       migrate: {condition: service_completed_successfully}
     restart: on-failure
+    mem_limit: 1500m
+    pids_limit: 96
+    cpus: 2
+    read_only: true
+    tmpfs:
+      - /tmp:size=384m,mode=1777,noexec,nosuid,nodev
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     healthcheck:
-      test: ["CMD", "python", "-c", "import os,time,sys;sys.exit(time.time()-os.stat('/tmp/teacher-worker-ready').st_mtime>30)"]
+      test: ["CMD", "python", "-c", "import os,time,sys;sys.exit(time.time()-os.stat('/tmp/teacher-worker-ready').st_mtime>160)"]
       interval: 10s
       timeout: 5s
       retries: 4
@@ -88,5 +119,6 @@ services:
       timeout: 4s
       retries: 10
 volumes:
+  objects:
   data:
   accounts:
