@@ -54,7 +54,9 @@ class Job(Base):
             ["scope_learner_id", "operation_id"],
             ["runtime.operations.scope_learner_id", "runtime.operations.id"],
         ),
-        CheckConstraint("scope_kind = 'system' AND scope_learner_id IS NULL"),
+        CheckConstraint(
+            "(scope_kind = 'system' AND scope_learner_id IS NULL) OR (scope_kind = 'learner' AND scope_learner_id IS NOT NULL)"
+        ),
         CheckConstraint("current_generation >= 0"),
         CheckConstraint(
             "state IN ('queued','leased','running','retry_waiting','reconciliation','needs_attention','succeeded','failed','cancelled','superseded','revoked')"
@@ -86,7 +88,9 @@ class Claim(Base):
         ForeignKeyConstraint(
             ["scope_learner_id", "job_id"], ["runtime.jobs.scope_learner_id", "runtime.jobs.id"]
         ),
-        CheckConstraint("scope_kind = 'system' AND scope_learner_id IS NULL"),
+        CheckConstraint(
+            "(scope_kind = 'system' AND scope_learner_id IS NULL) OR (scope_kind = 'learner' AND scope_learner_id IS NOT NULL)"
+        ),
         CheckConstraint("generation > 0"),
         CheckConstraint("expires_at > acquired_at"),
         CheckConstraint("last_renewed_at >= acquired_at"),
@@ -115,7 +119,9 @@ class JobEvent(Base):
         ForeignKeyConstraint(
             ["scope_learner_id", "claim_id"], ["runtime.job_claims.scope_learner_id", "runtime.job_claims.id"]
         ),
-        CheckConstraint("scope_kind = 'system' AND scope_learner_id IS NULL"),
+        CheckConstraint(
+            "(scope_kind = 'system' AND scope_learner_id IS NULL) OR (scope_kind = 'learner' AND scope_learner_id IS NOT NULL)"
+        ),
         {"schema": "runtime"},
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)

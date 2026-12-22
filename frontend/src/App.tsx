@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Routes, Route, Navigate, Link, useLocation } from "react-router-dom";
 import { api, ApiError, loadAccount, message, type Account } from "./api";
 import Settings from "./Settings";
+import { Library, DocumentView, RecentMaterials } from "./library/Library";
 
 function Access({ register = false }) {
   const [busy, setBusy] = useState(false);
@@ -84,6 +85,8 @@ function Dashboard({ account }: { account: Account }) {
         {hi ? "छात्र डैशबोर्ड" : "Student dashboard"}
       </span>
       <h1>{hi ? "मेरी पढ़ाई" : "My learning"}</h1>
+      <Link to="/library">{hi ? "मेरी लाइब्रेरी" : "My Learning Library"} →</Link>
+      <RecentMaterials />
       <h2>{hi ? "मेरी प्रोफ़ाइल" : "My profile"}</h2>
       <dl>
         {[
@@ -120,6 +123,7 @@ export default function App() {
   const hi = account?.preferences.data.interface_language === "hindi";
   useEffect(() => {
     document.documentElement.lang = hi ? "hi" : "en";
+    document.documentElement.dataset.motion = account?.preferences.data.reduced_motion?"reduced":"standard";
     document.documentElement.dataset.size =
       account?.preferences.data.text_size || "standard";
   }, [hi, account]);
@@ -229,6 +233,24 @@ export default function App() {
             <Route
               path="/dashboard"
               element={<Dashboard account={account} />}
+            />
+            <Route
+              path="/library"
+              element={
+                <Library
+                  key={account.session.learner_id}
+                  session={account.session}
+                />
+              }
+            />
+            <Route
+              path="/library/:id"
+              element={
+                <DocumentView
+                  key={account.session.learner_id + location.pathname}
+                  session={account.session}
+                />
+              }
             />
             <Route path="*" element={<Navigate replace to="/dashboard" />} />
           </Routes>

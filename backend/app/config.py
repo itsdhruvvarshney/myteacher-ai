@@ -18,12 +18,20 @@ class DatabaseSettings(BaseSettings):
 
 
 class WorkerSettings(DatabaseSettings):
+    object_endpoint: str
+    object_access_key: str = "teacher-storage"
+    object_secret: SecretStr
+    upload_max_bytes: int = 20 * 1024 * 1024
     job_lease_seconds: int = 60
     job_max_attempts: int = 3
     job_poll_seconds: float = 2.0
 
     @model_validator(mode="after")
     def worker_limits(self):
+        if not 1 <= self.upload_max_bytes <= 100 * 1024 * 1024 or not self.object_secret:
+            raise ValueError("Invalid storage settings")
+        if self.environment == "production" and urlsplit(self.object_endpoint).scheme != "https":
+            raise ValueError("Private storage requires HTTPS in production")
         if self.job_poll_seconds <= 0 or min(self.job_lease_seconds, self.job_max_attempts) < 1:
             raise ValueError("Invalid worker limits")
         return self
