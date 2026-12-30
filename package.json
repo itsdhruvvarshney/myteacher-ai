@@ -1,0 +1,21 @@
+{
+  "name": "myteacher-ai",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @myteacher/web dev",
+    "dev:api": "cd apps/api && uv run uvicorn app.main:app --reload",
+    "build:web": "pnpm --filter @myteacher/web build",
+    "lint:web": "pnpm --filter @myteacher/web lint",
+    "lint:api": "cd apps/api && uv run ruff check .",
+    "lint": "pnpm lint:web && pnpm lint:api",
+    "typecheck:web": "pnpm --filter @myteacher/web typecheck",
+    "test:api": "cd apps/api && uv run pytest",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
+    "prettier": "^3.4.2"
+  }
+}
